@@ -47,6 +47,10 @@ namespace ewifi
         /// Starts joining the network and returns at once.
         void begin();
         void disconnect();
+
+        /// Drops the link and joins again now, for a link that says it is up
+        /// but reaches nothing.
+        void rejoin();
         
         bool isConnected() const;
         WiFiStatus getStatus() const;
@@ -60,6 +64,12 @@ namespace ewifi
 
         /// The first wait after a failed join; each further failure doubles it.
         void setReconnectInterval(float seconds) { retry.setBase(static_cast<uint32_t>(seconds * 1000.0f)); }
+
+        /// Successful joins since boot.
+        uint32_t getJoinCount() const { return joinCount; }
+
+        /// Signal strength of the current link, in dBm.
+        int32_t getRSSI() const { return WiFi.RSSI(); }
 
         /// How long one join gets before it counts as failed.
         void setConnectTimeout(float seconds) { connectTimeoutMs = static_cast<uint32_t>(seconds * 1000.0f); }
@@ -78,6 +88,8 @@ namespace ewifi
         Backoff retry;
         uint32_t connectTimeoutMs{10000};
         uint32_t joinStartedAt{0};
+        uint32_t joinedAt{0};
+        uint32_t joinCount{0};
 
         char ipAddressBuffer[16];
     };

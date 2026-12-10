@@ -60,7 +60,7 @@ bool MqttClient::connect()
     if (connected)
     {
         status = ConnectionStatus::CONNECTED;
-        log::dbgLog("Connected to MQTT broker", log::Verbosity::Display, log::Category::IO);
+        log::logNote("Connected to MQTT broker");
 
         subscribeToTopics();
 
@@ -163,6 +163,13 @@ void MqttClient::tick(float deltaTime)
         return;
     }
 
+    if (status == ConnectionStatus::CONNECTED)
+    {
+        // -4 is a keepalive the broker never answered, -3 the socket closing.
+        char msg[64];
+        snprintf(msg, sizeof(msg), "MQTT connection lost (state %d)", transport->lastError());
+        log::dbgLog(msg, log::Verbosity::Warning, log::Category::IO);
+    }
     status = ConnectionStatus::DISCONNECTED;
 
     const uint32_t now = millis();

@@ -89,8 +89,11 @@ namespace eio
         /// sensors, a look's clocks) and leave the rendering out.
         virtual void tickWhileLinked(float deltaTime) { (void)deltaTime; }
 
-        /// A console or link command line. Return true when handled.
-        virtual bool handleCommand(string msg) { (void)msg; return false; }
+        /// A console or link command line. Return true when handled. The base
+        /// answers "log" (print the persistent log), "log flash"
+        /// (print the copy saved in flash) and "log clear"; an override
+        /// passes what it does not know on to it.
+        virtual bool handleCommand(string msg);
 
         void runTick();
 

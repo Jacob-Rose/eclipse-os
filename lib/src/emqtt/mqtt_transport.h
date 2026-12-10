@@ -31,5 +31,9 @@ namespace emqtt
 
         virtual void setCallback(MqttMessageCallback callback) = 0;
         virtual void setKeepAlive(uint16_t keepAliveSeconds) = 0;
+
+        /// Why the connection last ended or failed, in the transport's own
+        /// codes (PubSubClient's state() over WiFi); 0 where it has none.
+        virtual int lastError() { return 0; }
     };
 }

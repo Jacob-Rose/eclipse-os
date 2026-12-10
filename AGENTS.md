@@ -4,6 +4,7 @@
 - **Compile**: `./compile.sh [obelisk|whiteboard|jacket] [deploy|dev]` (default: obelisk, dev)
 - **Upload**: `./upload.sh [obelisk|whiteboard|jacket] [deploy|dev] [-p PORT]` - compiles and flashes the first board of that relic's kind (by FQBN: the jacket is a Feather RP2040, the others Pico Ws), resetting it into the bootloader over USB
 - **Release .uf2**: `tools/build-firmware.sh whiteboard deploy` -> `build-firmware/eclipse-os.whiteboard.deploy.uf2`
+- **Board logs**: warnings, errors and connect/heartbeat notes go to a RAM ring that survives watchdog and soft resets (not a power cut); type `log` on the serial port to read it, `log clear` to empty it. `EXTRA_DEFINES=-DUSE_FLASH_LOG=1 ./upload.sh whiteboard deploy` also copies it to flash after a network lockup (12h minimum between writes); read that with `log flash`
 - The relic/mode words become `-D`s for the whole build via `tools/firmware-env.sh`; never edit the `#define`s in `eclipse-os.ino` to switch relics
 - **After flashing an HA relic**: `tools/check-ha.py` must print `HA CHECK PASS` (drives every advertised MQTT topic from this machine; `--tidy` clears stale discovery). A change to discovery topics, subscriptions or `secrets.h` is not done until it passes
 - **Transport bench (board)**: `tools/bench-transports/` is a sketch that loops DMX out into DMX in and MIDI TX into RX on a bare Pico with two jumpers (GP0->GP5, GP0->GP1) and prints PASS/FAIL over serial; build it with `-b rp2040:rp2040:rpipicow:usbstack=tinyusb --library lib` to also get USB MIDI echo

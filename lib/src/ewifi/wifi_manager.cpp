@@ -14,6 +14,12 @@ namespace
 {
     constexpr int kSocketTimeoutMs = 1500;
     constexpr uint32_t kMaxRetryWaitMs = 300000;
+
+    // beginNoBlock() is not: the core's CYW43::begin() waits this long for the
+    // radio to join before it returns, and past it can wait forever on a join
+    // that never finishes. Well under the sketch's watchdog, which is what
+    // gets the board out of the forever.
+    constexpr unsigned long kJoinBlockMs = 5000;
 }
 
 WiFiManager::WiFiManager()
@@ -61,7 +67,17 @@ void WiFiManager::startJoin(uint32_t now)
     WiFi.noLowPowerMode();
 
     // Not begin(), which waits up to twice WiFi's 15s timeout for the join.
+    WiFi.setTimeout(kJoinBlockMs);
     WiFi.beginNoBlock(ssid, password);
+
+    // The connect timeout is for DHCP and the rest, after the part that blocked.
+    joinStartedAt = millis();
+}
+
+void WiFiManager::rejoin()
+{
+    dbgLog("WiFi rejoin requested", Verbosity::Warning, Category::IO);
+    startJoin(millis());
 }
 
 void WiFiManager::onJoined()
@@ -73,7 +89,13 @@ void WiFiManager::onJoined()
     snprintf(ipAddressBuffer, sizeof(ipAddressBuffer), "%d.%d.%d.%d",
              ip[0], ip[1], ip[2], ip[3]);
 
-    dbgLog("WiFi connected", Verbosity::Display, Category::IO);
+    joinedAt = millis();
+    ++joinCount;
+
+    char msg[80];
+    snprintf(msg, sizeof(msg), "WiFi connected: %s, rssi %ld dBm, join #%lu",
+             ipAddressBuffer, static_cast<long>(WiFi.RSSI()), static_cast<unsigned long>(joinCount));
+    logNote(msg);
 }
 
 void WiFiManager::disconnect()
@@ -128,13 +150,21 @@ void WiFiManager::tick(float deltaTime)
         }
         status = WiFiStatus::FAILED;
         retry.failed(now);
-        dbgLog("WiFi connection failed", Verbosity::Error, Category::IO);
+
+        char msg[80];
+        snprintf(msg, sizeof(msg), "WiFi join failed (status %d), next try in %lus",
+                 static_cast<int>(WiFi.status()), static_cast<unsigned long>(retry.nextWait() / 1000));
+        dbgLog(msg, Verbosity::Error, Category::IO);
     }
     else if (status == WiFiStatus::CONNECTED)
     {
         status = WiFiStatus::DISCONNECTED;
         ipAddressBuffer[0] = '\0';
-        dbgLog("WiFi lost", Verbosity::Warning, Category::IO);
+
+        char msg[80];
+        snprintf(msg, sizeof(msg), "WiFi lost (status %d) after %lus up",
+                 static_cast<int>(WiFi.status()), static_cast<unsigned long>((now - joinedAt) / 1000));
+        dbgLog(msg, Verbosity::Warning, Category::IO);
     }
 
     if (bAutoReconnect && retry.due(now))

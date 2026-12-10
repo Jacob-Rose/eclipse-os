@@ -134,3 +134,24 @@ void RelicCore::runTick()
 
     postTick();
 }
+
+bool RelicCore::handleCommand(string msg)
+{
+    if (msg == "log")
+    {
+        dumpPersistentLog();
+        return true;
+    }
+    if (msg == "log flash")
+    {
+        dumpFlashLog();
+        return true;
+    }
+    if (msg == "log clear")
+    {
+        clearPersistentLog();
+        dbgLog("Persistent log cleared", Verbosity::Display);
+        return true;
+    }
+    return false;
+}

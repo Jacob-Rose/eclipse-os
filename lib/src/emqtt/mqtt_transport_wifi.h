@@ -34,6 +34,7 @@ namespace emqtt
 
         void setCallback(MqttMessageCallback callback) override;
         void setKeepAlive(uint16_t keepAliveSeconds) override;
+        int lastError() override { return mqttClient.state(); }
 
     private:
         static void internalCallback(char* topic, uint8_t* payload, unsigned int length);

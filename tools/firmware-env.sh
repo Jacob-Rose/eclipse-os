@@ -71,6 +71,8 @@ FIRMWARE_DEFINES="-std=gnu++20 -DRELIC=$RELIC_DEFINE -DDEPLOYMENT=$DEPLOY"
 if [ "$DEPLOY" = 1 ]; then
     FIRMWARE_DEFINES="$FIRMWARE_DEFINES -DDEBUG_LOGGING_ENABLED=0"
 fi
+# Feature switches for one build, e.g. EXTRA_DEFINES=-DUSE_FLASH_LOG=1.
+FIRMWARE_DEFINES="$FIRMWARE_DEFINES ${EXTRA_DEFINES:-}"
 
 # The library is an Arduino library at lib/, handed to the build by path:
 # nothing to install, and an edit is live on the next build.

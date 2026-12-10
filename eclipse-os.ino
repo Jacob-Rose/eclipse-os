@@ -49,6 +49,16 @@
 
 // Only the whiteboard talks to Home Assistant. The obelisk has no network and
 // needs no secrets.h to build.
+// Copy the persistent log (warnings and errors, kept in RAM through a reboot)
+// into the last 4KB of flash when the network has locked up: after a watchdog
+// reset, and before the reboot that follows 30 minutes without MQTT. At most
+// once per 12 hours, so the flash does not wear. Off unless you are chasing a
+// lockup on a board that loses power before you can read it; read it back
+// with the "log flash" serial command.
+#ifndef USE_FLASH_LOG
+  #define USE_FLASH_LOG 0
+#endif
+
 #if RELIC == RELIC_WHITEBOARD
   #define USE_MQTT 1
   #define USE_SERIAL_MQTT 0 // 0 = WiFi MQTT, 1 = Serial MQTT (via serial2mqtt gateway)
@@ -143,6 +153,104 @@ bool core1_separate_stack = true;
 static bool bLEDOn{false};
 #endif
 
+#if USE_MQTT && !USE_SERIAL_MQTT
+// The network core's watchdog. Core 0 feeds it every loop(); a WiFi join stuck
+// inside the core, or anything else that stops loop(), reboots the board
+// rather than leaving lights HA can no longer reach. The longest the RP2040
+// counts is ~8.3s.
+static constexpr uint32_t kWatchdogMs = 8000;
+
+// A link that says it is up while the broker stays out of reach gets a fresh
+// join after this long, and the board a reboot after the longer one.
+static constexpr uint32_t kRejoinAfterMs = 3UL * 60UL * 1000UL;
+static constexpr uint32_t kRebootAfterMs = 30UL * 60UL * 1000UL;
+
+// A line in the persistent log this often, so a dump shows a timeline.
+static constexpr uint32_t kHeartbeatMs = 60UL * 60UL * 1000UL;
+
+#if USE_FLASH_LOG
+static constexpr uint32_t kFlashLogIntervalMs = 12UL * 60UL * 60UL * 1000UL;
+#endif
+
+static uint32_t mqttDownSince{0};
+static bool bRejoinedForMqtt{false};
+static uint32_t lastHeartbeat{0};
+static uint32_t mqttConnects{0};
+static bool bMqttWasUp{false};
+
+static const char* resetReasonName()
+{
+  switch (rp2040.getResetReason())
+  {
+    case RP2040::PWRON_RESET:    return "power on";
+    case RP2040::RUN_PIN_RESET:  return "run pin";
+    case RP2040::SOFT_RESET:     return "software";
+    case RP2040::WDT_RESET:      return "WATCHDOG";
+    case RP2040::DEBUG_RESET:    return "debugger";
+    case RP2040::GLITCH_RESET:   return "power glitch";
+    case RP2040::BROWNOUT_RESET: return "brownout";
+    default:                     return "unknown";
+  }
+}
+
+// Keeps the network honest: watches for MQTT staying down, escalates, and
+// leaves a heartbeat in the persistent log.
+static void superviseNetwork()
+{
+  const uint32_t now = millis();
+  const bool wifiUp = wifiManager && wifiManager->isConnected();
+  const bool mqttUp = wifiUp && mqttClient && mqttClient->isConnected();
+
+  if (mqttUp)
+  {
+    if (!bMqttWasUp)
+    {
+      ++mqttConnects;
+    }
+    mqttDownSince = 0;
+    bRejoinedForMqtt = false;
+  }
+  else if (mqttDownSince == 0)
+  {
+    mqttDownSince = now ? now : 1;
+  }
+  bMqttWasUp = mqttUp;
+
+  if (!mqttUp)
+  {
+    const uint32_t down = now - mqttDownSince;
+    if (wifiUp && !bRejoinedForMqtt && down >= kRejoinAfterMs)
+    {
+      dbgLog("MQTT unreachable for 3 min on a live WiFi link, rejoining", Verbosity::Warning);
+      bRejoinedForMqtt = true;
+      wifiManager->rejoin();
+    }
+    else if (down >= kRebootAfterMs)
+    {
+      dbgLog("No MQTT for 30 min, rebooting", Verbosity::Error);
+#if USE_FLASH_LOG
+      log::savePersistentLogToFlash("no MQTT for 30 min", kFlashLogIntervalMs);
+#endif
+      delay(50);
+      rp2040.reboot();
+    }
+  }
+
+  if (now - lastHeartbeat >= kHeartbeatMs)
+  {
+    lastHeartbeat = now;
+    char msg[112];
+    snprintf(msg, sizeof(msg), "up %lum, wifi %s rssi %ld joins %lu, mqtt %s connects %lu, heap %d",
+             static_cast<unsigned long>(now / 60000),
+             wifiUp ? "up" : "DOWN", static_cast<long>(wifiUp ? wifiManager->getRSSI() : 0),
+             static_cast<unsigned long>(wifiManager ? wifiManager->getJoinCount() : 0),
+             mqttUp ? "up" : "DOWN", static_cast<unsigned long>(mqttConnects),
+             rp2040.getFreeHeap());
+    logNote(msg);
+  }
+}
+#endif
+
 #if USE_MQTT
 // Helper function to create MQTT configuration from secrets.h
 MqttConfig createMqttConfig() {
@@ -182,6 +290,10 @@ HomeAssistantConfig createHomeAssistantConfig() {
 #endif
 
 void setup() {
+  // First, before anything can log: the ring of log lines that survives a
+  // watchdog reboot. Type "log" on the serial port to read it.
+  log::beginPersistentLog();
+
   delay(1000);
 
   // On an RP2040 Serial is USB CDC and this number is decoration: the host sets
@@ -208,6 +320,15 @@ void setup() {
 
   Serial.println("Debug logging is enabled... Expect performance impact.");
   Serial.println("Use #define DEBUG_LOGGING_ENABLED 0 to disable.\n");
+#endif
+
+#if USE_MQTT && !USE_SERIAL_MQTT
+  {
+    char bootMsg[64];
+    snprintf(bootMsg, sizeof(bootMsg), "----- boot %lu, reset: %s -----",
+             static_cast<unsigned long>(log::persistentLogBoot()), resetReasonName());
+    dbgLog(bootMsg, Verbosity::Warning);
+  }
 #endif
 
 #if USE_MQTT
@@ -268,6 +389,17 @@ void setup() {
     relicReady.store(true, std::memory_order_release);
 #endif
   }
+
+#if USE_MQTT && !USE_SERIAL_MQTT
+#if USE_FLASH_LOG
+  // The last boot ended in a lockup: its lines are still in the RAM ring.
+  if (rp2040.getResetReason() == RP2040::WDT_RESET)
+  {
+    log::savePersistentLogToFlash("watchdog reset", kFlashLogIntervalMs);
+  }
+#endif
+  rp2040.wdt_begin(kWatchdogMs);
+#endif
 }
 
 static void renderFrame() {
@@ -304,11 +436,16 @@ static void renderFrame() {
 void loop() {
 
 #if USE_MQTT && !USE_SERIAL_MQTT
+  // Fed between the steps that can block (a join, a broker connect), so each
+  // gets the whole watchdog period on its own.
+  rp2040.wdt_reset();
+
   // Tick WiFi manager for auto-reconnect (only needed for WiFi mode)
   if(wifiManager)
   {
     wifiManager->tick(0.03f);  // ~30ms tick
   }
+  rp2040.wdt_reset();
 #endif
 
 #if USE_MQTT
@@ -322,6 +459,12 @@ void loop() {
   {
     mqttClient->tick(0.03f);  // ~30ms tick
   }
+#endif
+
+#if USE_MQTT && !USE_SERIAL_MQTT
+  rp2040.wdt_reset();
+  log::tickPersistentLog();
+  superviseNetwork();
 #endif
 
 #if USE_RENDER_CORE
