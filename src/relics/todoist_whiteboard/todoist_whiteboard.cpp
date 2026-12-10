@@ -551,7 +551,8 @@ void WhiteboardCore::setupMQTT()
         onModeCommand(payload);
     });
 
-    subscribeTopics();
+    // No subscribing here: MQTT is not up yet at init. publishDiscovery()
+    // subscribes on every connect.
 
     dbgLog("WhiteboardCore::setupMQTT complete", Verbosity::Display, Category::Relic);
 }

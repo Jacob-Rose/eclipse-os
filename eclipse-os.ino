@@ -348,7 +348,9 @@ void setup() {
   wifiManager->setAutoReconnect(WIFI_AUTO_RECONNECT);
   wifiManager->setReconnectInterval(WIFI_RECONNECT_INTERVAL);
 
-  wifiManager->setConnectTimeout(WIFI_MAX_CONNECT_ATTEMPTS * 0.5f);
+  // At least 20s: the radio joins in a few seconds, but the router's DHCP can
+  // take ten more, and a join cut off then is logged as a failure it was not.
+  wifiManager->setConnectTimeout(std::max(WIFI_MAX_CONNECT_ATTEMPTS * 0.5f, 20.0f));
   wifiManager->begin();
 
   // Setup WiFi MQTT transport

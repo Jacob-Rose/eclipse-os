@@ -149,11 +149,12 @@ void WiFiManager::tick(float deltaTime)
             return;
         }
         status = WiFiStatus::FAILED;
+        const uint32_t wait = retry.nextWait();
         retry.failed(now);
 
         char msg[80];
         snprintf(msg, sizeof(msg), "WiFi join failed (status %d), next try in %lus",
-                 static_cast<int>(WiFi.status()), static_cast<unsigned long>(retry.nextWait() / 1000));
+                 static_cast<int>(WiFi.status()), static_cast<unsigned long>(wait / 1000));
         dbgLog(msg, Verbosity::Error, Category::IO);
     }
     else if (status == WiFiStatus::CONNECTED)
