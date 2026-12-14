@@ -124,6 +124,7 @@ set(ECLIPSE_RELIC_SOURCES
     ${ECLIPSE_SRC}/relics/scanner/osc_patterns.cpp
     ${ECLIPSE_SRC}/relics/mythos26/mythos26_looks.cpp
     ${ECLIPSE_SRC}/relics/generic/audio_meter.cpp
+    ${ECLIPSE_SRC}/relics/generic/themed_looks.cpp
     ${ECLIPSE_SRC}/relics/registry.cpp
 
     # The jacket's looks. Its State_* wrappers reach into JacketIO for physical

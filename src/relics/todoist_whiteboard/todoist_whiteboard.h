@@ -5,8 +5,10 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include <ecore/core.h>
 #include <ecore/spsc_queue.h>
@@ -25,9 +27,7 @@ using namespace eio;
 using namespace esm;
 using namespace emqtt;
 
-class Pattern_Whiteboard_Monocolor;
-class Pattern_Whiteboard_Noise;
-class Pattern_Whiteboard_MatrixColor;
+namespace generic { class Pattern_Themed; }
 
 namespace todoist_whiteboard
 {
@@ -40,6 +40,15 @@ namespace todoist_whiteboard
         Fire,
         MatrixRainbow,
         MatrixColor,
+        DigitalVoid,
+        CyberToxin,
+        SystemOverload,
+        Datamine,
+        RedRum,
+        WarpTurbines,
+        Ripples,
+        Fireflies,
+        Life,
         MAX
     };
 
@@ -119,16 +128,10 @@ namespace todoist_whiteboard
         std::unique_ptr<StateMachine_GenericHSV> stateMachine{ nullptr };
         std::unique_ptr<StateManager> stateManager{ nullptr };
 
-        shared_ptr<State_GenericHSV> noiseState;
-        shared_ptr<State_GenericHSV> monoState;
-        shared_ptr<State_GenericHSV> rainbowChristmasState;
-        shared_ptr<State_GenericHSV> rainbowGradientState;
-        shared_ptr<State_GenericHSV> fireState;
-        shared_ptr<State_GenericHSV> matrixRainbowState;
-        shared_ptr<State_GenericHSV> matrixColorState;
-        shared_ptr<Pattern_Whiteboard_MatrixColor> matrixColorPattern;
-        shared_ptr<Pattern_Whiteboard_Monocolor> monoPattern;
-        shared_ptr<Pattern_Whiteboard_Noise> noisePattern;
+        /// one state a pattern, by WhiteboardPattern
+        std::array<shared_ptr<State_GenericHSV>, static_cast<size_t>(WhiteboardPattern::MAX)> patternStates;
+        /// the looks drawn in the main and accent colours, told whenever those change
+        std::vector<shared_ptr<generic::Pattern_Themed>> themedLooks;
 
         MqttClient& mqttClient;
         MqttHandler mqttHandler;

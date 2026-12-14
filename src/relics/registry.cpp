@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "generic/audio_meter.h"
+#include "generic/themed_looks.h"
 #include "mythos26/mythos26_looks.h"
 #include "obelisk/state_obelisk.h"
 #include "scanner/generic_patterns.h"
@@ -87,6 +88,17 @@ void registerRelicGenerators(eanim::GeneratorRegistry& registry)
     add<scanner::Pattern_Generic_Waterfall>(registry, "generic_waterfall");
     add<scanner::Pattern_Generic_ColorClouds>(registry, "generic_color_clouds");
     add<generic::Pattern_Audio_Meter>(registry, "audio_meter");
+
+    // two-colour looks for any 2d map: primary and accent come from outside
+    add<generic::Pattern_Themed_DigitalVoid>(registry, "themed_digital_void");
+    add<generic::Pattern_Themed_CyberToxin>(registry, "themed_cyber_toxin");
+    add<generic::Pattern_Themed_SystemOverload>(registry, "themed_system_overload");
+    add<generic::Pattern_Themed_Datamine>(registry, "themed_datamine");
+    add<generic::Pattern_Themed_RedRum>(registry, "themed_redrum");
+    add<generic::Pattern_Themed_WarpTurbines>(registry, "themed_warp_turbines");
+    add<generic::Pattern_Themed_Ripples>(registry, "themed_ripples");
+    add<generic::Pattern_Themed_Fireflies>(registry, "themed_fireflies");
+    add<generic::Pattern_Themed_Life>(registry, "themed_life");
 
     // mythos26: the show's looks, and its solid as the rig's `solid`
     add<mythos26::Pattern_Mythos_Solid>(registry, "solid");

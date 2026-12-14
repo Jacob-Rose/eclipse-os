@@ -19,6 +19,7 @@
 #include <eanim/lfo.h>
 #include <eanim/particles.h>
 #include "../../kits/palettes.h"
+#include "../generic/themed_looks.h"
 
 // The strip's 2d map, exported from tools/mapper/mapper.html as
 // whiteboard_map.h into this folder. Without one the lights are a row, one
@@ -51,7 +52,9 @@ namespace
 
     /// By WhiteboardPattern. What HA shows, and what it sends back.
     constexpr const char* kPatternNames[] = {"noise", "monocolor", "rainbow-christmas", "rainbow-gradient", "fire",
-                                           "matrix-rainbow", "matrix-color"};
+                                           "matrix-rainbow", "matrix-color", "digital-void", "cyber-toxin",
+                                           "system-overload", "datamine", "redrum", "warp-turbines", "ripples",
+                                           "fireflies", "game-of-life"};
     static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<size_t>(WhiteboardPattern::MAX),
                   "a name for every pattern");
 
@@ -64,6 +67,9 @@ namespace
     struct MapBounds
     {
         float minX{0.0f}, maxX{1.0f}, minY{0.0f}, maxY{1.0f};
+
+        /// 0 at the left edge, 1 at the right
+        float across(float x) const { return (x - minX) / (maxX - minX); }
     };
 
     MapBounds mapBounds(const RelicIO& io)
@@ -132,7 +138,7 @@ void WhiteboardIO::init()
     setGlobalBrightness(EBrightness::HIGH);
 }
 
-class Pattern_Whiteboard_Noise : public GeneratorHSV
+class Pattern_Whiteboard_Noise : public generic::Pattern_Themed
 {
 public:
     Pattern_Whiteboard_Noise()
@@ -145,7 +151,6 @@ public:
     }
 
     PerlinNoiseGenerator2D coreNoise;
-    HSVPalette palette {colorFromRgb(kDefaultColorRgb), colorFromRgb(kDefaultAccentRgb)};
 
     virtual void tick(float deltaTime) override
     {
@@ -156,18 +161,16 @@ public:
     {
         HSVStripNode_Mapped2D* castedNode = static_cast<HSVStripNode_Mapped2D*>(inNode);
         float noiseAlpha = coreNoise.evaluate(castedNode->coord.x, castedNode->coord.y);
-        inOutColor = palette.getColor(noiseAlpha);
+        inOutColor = mix(std::clamp(noiseAlpha, 0.0f, 1.0f));
     }
 };
 
-class Pattern_Whiteboard_Monocolor : public GeneratorHSV
+class Pattern_Whiteboard_Monocolor : public generic::Pattern_Themed
 {
 public:
-    HSV color = HSV(180.0f, 0.8f, 0.8f);
-
     virtual void render(HSVStripNode* inNode, HSV& inOutColor) const override
     {
-        inOutColor = color;
+        inOutColor = primary;
     }
 };
 
@@ -214,8 +217,7 @@ public:
     virtual void render(HSVStripNode* inNode, HSV& inOutColor) const override
     {
         const Coord& at = static_cast<HSVStripNode_Mapped2D*>(inNode)->coord;
-        const float across = (at.x - bounds.minX) / (bounds.maxX - bounds.minX);
-        inOutColor = HSV(std::fmod(across - offset + 1.0f, 1.0f) * 360.0f, 1.0f, 1.0f);
+        inOutColor = HSV(std::fmod(bounds.across(at.x) - offset + 1.0f, 1.0f) * 360.0f, 1.0f, 1.0f);
     }
 
 private:
@@ -254,9 +256,9 @@ public:
 * pixel.
 *
 * A subclass says what colour a drop is from its own random 0-1 pick; the
-* head is always paler than that colour.
+* head is that colour a little paler, so the drop keeps its colour end to end.
 */
-class Pattern_Whiteboard_Matrix : public GeneratorHSV
+class Pattern_Whiteboard_Matrix : public generic::Pattern_Themed
 {
 public:
     static constexpr int kMaxDrops = 24;
@@ -265,6 +267,7 @@ public:
     static constexpr float kMinSpeed = 4.0f, kMaxSpeed = 9.0f;   // units a second
     static constexpr float kMinTail = 3.0f, kMaxTail = 7.0f;     // units
     static constexpr float kHeadLength = 0.8f;
+    static constexpr float kHeadSaturation = 0.75f;   // of the drop's own
 
     explicit Pattern_Whiteboard_Matrix(const MapBounds& inBounds) : bounds(inBounds), drops(kMaxDrops)
     {
@@ -313,7 +316,7 @@ public:
 
         const HSV colour = dropColor(valueOf(*lit));
         const bool head = at.y - lit->position.y < kHeadLength;
-        inOutColor = HSV(colour.getHueFloat(), colour.getSatFloat() * (head ? 0.35f : 1.0f),
+        inOutColor = HSV(colour.getHueFloat(), colour.getSatFloat() * (head ? kHeadSaturation : 1.0f),
                          colour.getValFloat() * best);
     }
 
@@ -356,19 +359,21 @@ protected:
     }
 };
 
-// Matrix rain in the programmed colours: each drop picks a random point on
-// the main -> accent gradient and keeps it all the way down.
+// Matrix rain in the programmed colours: each drop is the main colour or,
+// a third of them, the accent - never a blend of the two - at full
+// brightness, so a dark accent still falls as visibly as the main.
 class Pattern_Whiteboard_MatrixColor : public Pattern_Whiteboard_Matrix
 {
 public:
     using Pattern_Whiteboard_Matrix::Pattern_Whiteboard_Matrix;
 
-    HSVPalette palette {colorFromRgb(kDefaultColorRgb), colorFromRgb(kDefaultAccentRgb)};
+    static constexpr float kAccentShare = 0.33f;
 
 protected:
     virtual HSV dropColor(float value) const override
     {
-        return palette.getColor(value);
+        const HSV& colour = value < kAccentShare ? accent : primary;
+        return HSV(colour.getHueFloat(), colour.getSatFloat(), 1.0f);
     }
 };
 
@@ -389,49 +394,40 @@ WhiteboardCore::WhiteboardCore(MqttClient& mqtt)
     stateMachine->setRelicIO(coreIO.get());
     stateManager = std::make_unique<StateManager>();
 
-    noiseState = std::make_shared<State_GenericHSV>("noiseState", coreIO.get());
-    noisePattern = make_shared<Pattern_Whiteboard_Noise>();
-    noiseState->setGenerator(noisePattern);
-    noiseState->init();
-
-    monoState = std::make_shared<State_GenericHSV>("monoState", coreIO.get());
-    monoPattern = make_shared<Pattern_Whiteboard_Monocolor>();
-    monoPattern->color = colorFromRgb(kDefaultColorRgb);
-    monoState->setGenerator(monoPattern);
-    monoState->init();
-
-    rainbowChristmasState = std::make_shared<State_GenericHSV>("rainbowChristmasState", coreIO.get());
-    rainbowChristmasState->setGenerator(std::make_shared<Pattern_Whiteboard_RainbowChristmas>());
-    rainbowChristmasState->init();
-
     const MapBounds bounds = mapBounds(*coreIO);
 
-    rainbowGradientState = std::make_shared<State_GenericHSV>("rainbowGradientState", coreIO.get());
-    rainbowGradientState->setGenerator(std::make_shared<Pattern_Whiteboard_RainbowGradient>(bounds));
-    rainbowGradientState->init();
+    // Registered by WhiteboardPattern, the way kPatternNames runs.
+    auto addLook = [this](WhiteboardPattern pattern, const char* stateName, shared_ptr<GeneratorHSV> look) {
+        auto state = std::make_shared<State_GenericHSV>(stateName, coreIO.get());
+        state->setGenerator(std::move(look));
+        state->init();
+        stateManager->addState(state);
+        patternStates[static_cast<size_t>(pattern)] = state;
+    };
+    auto addThemedLook = [this, &addLook](WhiteboardPattern pattern, const char* stateName,
+                                          shared_ptr<generic::Pattern_Themed> look) {
+        themedLooks.push_back(look);
+        addLook(pattern, stateName, std::move(look));
+    };
 
-    fireState = std::make_shared<State_GenericHSV>("fireState", coreIO.get());
-    fireState->setGenerator(std::make_shared<Pattern_Whiteboard_Fire>());
-    fireState->init();
+    addThemedLook(WhiteboardPattern::Noise, "noiseState", std::make_shared<Pattern_Whiteboard_Noise>());
+    addThemedLook(WhiteboardPattern::Monocolor, "monoState", std::make_shared<Pattern_Whiteboard_Monocolor>());
+    addLook(WhiteboardPattern::RainbowChristmas, "rainbowChristmasState", std::make_shared<Pattern_Whiteboard_RainbowChristmas>());
+    addLook(WhiteboardPattern::RainbowGradient, "rainbowGradientState", std::make_shared<Pattern_Whiteboard_RainbowGradient>(bounds));
+    addLook(WhiteboardPattern::Fire, "fireState", std::make_shared<Pattern_Whiteboard_Fire>());
+    addLook(WhiteboardPattern::MatrixRainbow, "matrixRainbowState", std::make_shared<Pattern_Whiteboard_MatrixRainbow>(bounds));
+    addThemedLook(WhiteboardPattern::MatrixColor, "matrixColorState", std::make_shared<Pattern_Whiteboard_MatrixColor>(bounds));
+    addThemedLook(WhiteboardPattern::DigitalVoid, "digitalVoidState", std::make_shared<generic::Pattern_Themed_DigitalVoid>());
+    addThemedLook(WhiteboardPattern::CyberToxin, "cyberToxinState", std::make_shared<generic::Pattern_Themed_CyberToxin>());
+    addThemedLook(WhiteboardPattern::SystemOverload, "systemOverloadState", std::make_shared<generic::Pattern_Themed_SystemOverload>());
+    addThemedLook(WhiteboardPattern::Datamine, "datamineState", std::make_shared<generic::Pattern_Themed_Datamine>());
+    addThemedLook(WhiteboardPattern::RedRum, "redRumState", std::make_shared<generic::Pattern_Themed_RedRum>());
+    addThemedLook(WhiteboardPattern::WarpTurbines, "warpTurbinesState", std::make_shared<generic::Pattern_Themed_WarpTurbines>());
+    addThemedLook(WhiteboardPattern::Ripples, "ripplesState", std::make_shared<generic::Pattern_Themed_Ripples>());
+    addThemedLook(WhiteboardPattern::Fireflies, "firefliesState", std::make_shared<generic::Pattern_Themed_Fireflies>());
+    addThemedLook(WhiteboardPattern::Life, "lifeState", std::make_shared<generic::Pattern_Themed_Life>());
 
-    matrixRainbowState = std::make_shared<State_GenericHSV>("matrixRainbowState", coreIO.get());
-    matrixRainbowState->setGenerator(std::make_shared<Pattern_Whiteboard_MatrixRainbow>(bounds));
-    matrixRainbowState->init();
-
-    matrixColorState = std::make_shared<State_GenericHSV>("matrixColorState", coreIO.get());
-    matrixColorPattern = std::make_shared<Pattern_Whiteboard_MatrixColor>(bounds);
-    matrixColorState->setGenerator(matrixColorPattern);
-    matrixColorState->init();
-
-    stateManager->addState(noiseState);
-    stateManager->addState(monoState);
-    stateManager->addState(rainbowChristmasState);
-    stateManager->addState(rainbowGradientState);
-    stateManager->addState(fireState);
-    stateManager->addState(matrixRainbowState);
-    stateManager->addState(matrixColorState);
-
-    stateMachine->setActiveState(noiseState);
+    stateMachine->setActiveState(patternStates[static_cast<size_t>(WhiteboardPattern::Noise)]);
     stateMachine->init();
 
     stripFade.setEasing(getEasingFunction(easing_functions::EaseInOutCubic));
@@ -696,9 +692,10 @@ void WhiteboardCore::applyShownColors()
     const HSV main = HSV::blend(fadeFromMain, fadeToMain, t);
     const HSV accent = HSV::blend(fadeFromAccent, fadeToAccent, t);
 
-    monoPattern->color = main;
-    noisePattern->palette = HSVPalette{main, accent};
-    matrixColorPattern->palette = noisePattern->palette;
+    for (const auto& look : themedLooks)
+    {
+        look->setColors(main, accent);
+    }
 }
 
 void WhiteboardCore::applyCommands()
@@ -840,30 +837,10 @@ void WhiteboardCore::setPattern(WhiteboardPattern pattern)
     const bool changed = pattern != currentPattern.load();
     currentPattern = pattern;
 
-    if (changed) switch (pattern) {
-        case WhiteboardPattern::Noise:
-            stateMachine->setNextState(noiseState);
-            break;
-        case WhiteboardPattern::Monocolor:
-            stateMachine->setNextState(monoState);
-            break;
-        case WhiteboardPattern::RainbowChristmas:
-            stateMachine->setNextState(rainbowChristmasState);
-            break;
-        case WhiteboardPattern::RainbowGradient:
-            stateMachine->setNextState(rainbowGradientState);
-            break;
-        case WhiteboardPattern::Fire:
-            stateMachine->setNextState(fireState);
-            break;
-        case WhiteboardPattern::MatrixRainbow:
-            stateMachine->setNextState(matrixRainbowState);
-            break;
-        case WhiteboardPattern::MatrixColor:
-            stateMachine->setNextState(matrixColorState);
-            break;
-        default:
-            break;
+    const size_t index = static_cast<size_t>(pattern);
+    if (changed && index < patternStates.size())
+    {
+        stateMachine->setNextState(patternStates[index]);
     }
 
     dbgLog(("Pattern switched to: " + std::to_string(static_cast<int>(pattern))).c_str(), Verbosity::Display, Category::Relic);
