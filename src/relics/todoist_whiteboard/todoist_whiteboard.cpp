@@ -43,6 +43,9 @@ namespace
 
     constexpr float kBrightnessFadeSeconds = 0.75f;
 
+    /// How long a new main or accent colour takes to arrive.
+    constexpr float kColorFadeSeconds = 0.75f;
+
     constexpr uint32_t kDefaultColorRgb = 0xFA14D7;
     constexpr uint32_t kDefaultAccentRgb = 0x190063;
 
@@ -434,6 +437,12 @@ WhiteboardCore::WhiteboardCore(MqttClient& mqtt)
     stripFade.setEasing(getEasingFunction(easing_functions::EaseInOutCubic));
     stripFade.reset(kFullStripBrightness);
     appliedStripBrightness = getEBrightnessAsByte(coreIO->getGlobalBrightness());
+
+    colorFade.setEasing(getEasingFunction(easing_functions::EaseInOutCubic));
+    colorFade.reset(1.0f);
+    fadeFromMain = fadeToMain = colorFromRgb(kDefaultColorRgb);
+    fadeFromAccent = fadeToAccent = colorFromRgb(kDefaultAccentRgb);
+    applyShownColors();
 }
 
 // The topics the light advertises in its discovery config - see
@@ -657,10 +666,38 @@ void WhiteboardCore::onAccentPowerCommand(const std::string& payload)
     queueCommand(WhiteboardCommand::Kind::AccentPower, enabled ? 1 : 0);
 }
 
-void WhiteboardCore::updateNoiseColors()
+void WhiteboardCore::startColorFade()
 {
-    const HSV main = colorFromRgb(colorRgb.load());
-    noisePattern->palette = HSVPalette{main, bAccentOn.load() ? colorFromRgb(accentRgb.load()) : main};
+    // From whatever is showing, so a colour picker dragged mid-fade glides on
+    // instead of jumping back to where the last fade began.
+    const float t = colorFade.getValue();
+    fadeFromMain = HSV::blend(fadeFromMain, fadeToMain, t);
+    fadeFromAccent = HSV::blend(fadeFromAccent, fadeToAccent, t);
+
+    fadeToMain = colorFromRgb(colorRgb.load());
+    fadeToAccent = bAccentOn.load() ? colorFromRgb(accentRgb.load()) : fadeToMain;
+
+    colorFade.reset(0.0f);
+    colorFade.startLerp(1.0f, kColorFadeSeconds);
+}
+
+void WhiteboardCore::tickColorFade(float deltaTime)
+{
+    if (!colorFade.isLerping())
+        return;
+
+    colorFade.tick(deltaTime);
+    applyShownColors();
+}
+
+void WhiteboardCore::applyShownColors()
+{
+    const float t = colorFade.getValue();
+    const HSV main = HSV::blend(fadeFromMain, fadeToMain, t);
+    const HSV accent = HSV::blend(fadeFromAccent, fadeToAccent, t);
+
+    monoPattern->color = main;
+    noisePattern->palette = HSVPalette{main, accent};
     matrixColorPattern->palette = noisePattern->palette;
 }
 
@@ -694,20 +731,19 @@ void WhiteboardCore::applyCommands()
 
             case WhiteboardCommand::Kind::Color:
                 colorRgb.store(static_cast<uint32_t>(command.value));
-                monoPattern->color = colorFromRgb(static_cast<uint32_t>(command.value));
-                updateNoiseColors();
+                startColorFade();
                 markStateChanged();
                 break;
 
             case WhiteboardCommand::Kind::AccentColor:
                 accentRgb.store(static_cast<uint32_t>(command.value));
-                updateNoiseColors();
+                startColorFade();
                 markAccentChanged();
                 break;
 
             case WhiteboardCommand::Kind::AccentPower:
                 bAccentOn.store(command.value != 0);
-                updateNoiseColors();
+                startColorFade();
                 markAccentChanged();
                 break;
         }
@@ -842,6 +878,7 @@ void WhiteboardCore::tick(float deltaTime)
     RelicCore::tick(deltaTime);
     applyCommands();
     tickBrightness(deltaTime);
+    tickColorFade(deltaTime);
     stateMachine->tick(deltaTime);
 }
 
@@ -849,6 +886,7 @@ void WhiteboardCore::tickWhileLinked(float deltaTime)
 {
     applyCommands();
     tickBrightness(deltaTime);
+    tickColorFade(deltaTime);
 }
 
 void WhiteboardCore::tickNetwork()

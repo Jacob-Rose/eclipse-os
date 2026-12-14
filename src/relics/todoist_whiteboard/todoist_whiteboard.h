@@ -103,7 +103,9 @@ namespace todoist_whiteboard
         void onAccentColorCommand(const std::string& payload);
         void onAccentPowerCommand(const std::string& payload);
         void applyCommands();
-        void updateNoiseColors();
+        void startColorFade();
+        void tickColorFade(float deltaTime);
+        void applyShownColors();
         void markAccentChanged();
         void publishAccentState();
         void startBrightnessFade();
@@ -149,6 +151,9 @@ namespace todoist_whiteboard
         // the render core's own
         eanim::Lerper stripFade;
         uint8_t appliedStripBrightness{0};
+        eanim::Lerper colorFade;            ///< 0 at fadeFrom*, 1 at fadeTo*
+        HSV fadeFromMain, fadeToMain;
+        HSV fadeFromAccent, fadeToAccent;
 
         // the network core's own
         uint32_t publishedStateRevision{0};
