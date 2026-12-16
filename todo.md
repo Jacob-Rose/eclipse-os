@@ -19,6 +19,12 @@
 - Only compile the screen libraries for relics that have a screen:
   `USE_SCREEN` is on for every Arduino build today, so the obelisk and the
   whiteboard carry the GIF and display code they never use.
+- `ScreenDrawer` drops the first frame of every new GIF: `setScreenGif` sets
+  `bWasCancelled`, and the draw callback skips lines until the last line of a
+  frame. Decoding is synchronous in `tick()`, so there is never a frame in
+  flight to cancel; `setScreenGif` should stop setting the flag and the
+  callback should just return while `bImgReady` is false. Check on the
+  jacket's screen.
 
 ## Firmware, on a bench
 - `edmx::UartDmxOutput` and `UartDmxInput`, `emidi::UartMidiTransport` and
