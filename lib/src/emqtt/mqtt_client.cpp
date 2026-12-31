@@ -19,6 +19,15 @@ MqttClient::MqttClient(std::unique_ptr<IMqttTransport> inTransport)
     , bAutoReconnect(true)
 {
     transport->setCallback([this](const char* topic, uint8_t* payload, unsigned int length) {
+        if (!probeTopic.empty() && probeTopic == topic)
+        {
+            if (std::string(reinterpret_cast<const char*>(payload), length) == std::to_string(probeSequence))
+            {
+                bProbeHeard = true;
+                probeHeardAt = millis();
+            }
+            return;
+        }
         if (userCallback)
         {
             userCallback(topic, payload, length);
@@ -38,6 +47,7 @@ void MqttClient::init(const MqttConfig& inConfig)
 void MqttClient::setTopics(const TopicConfig& inTopics)
 {
     topics = inTopics;
+    transport->setWill(topics.availabilityTopic, "offline");
 }
 
 void MqttClient::setCallback(MqttCallback callback)
@@ -60,9 +70,19 @@ bool MqttClient::connect()
     if (connected)
     {
         status = ConnectionStatus::CONNECTED;
+        ++sessionCount;
         log::logNote("Connected to MQTT broker");
 
         subscribeToTopics();
+
+        if (!probeTopic.empty())
+        {
+            const uint32_t now = millis();
+            bProbeHeard = false;
+            probeHeardAt = now;
+            subscribe(probeTopic.c_str());
+            sendProbe(now);
+        }
 
         if (topics.availabilityTopic)
         {
@@ -160,6 +180,7 @@ void MqttClient::tick(float deltaTime)
     {
         transport->loop();
         status = ConnectionStatus::CONNECTED;
+        tickProbe();
         return;
     }
 
@@ -184,6 +205,44 @@ void MqttClient::tick(float deltaTime)
         {
             retry.failed(now);
         }
+    }
+}
+
+void MqttClient::setProbe(const std::string& topic, uint32_t intervalMs, uint32_t timeoutMs)
+{
+    probeTopic = topic;
+    probeIntervalMs = intervalMs;
+    probeTimeoutMs = timeoutMs;
+}
+
+bool MqttClient::isVerified()
+{
+    return isConnected() && (probeTopic.empty() || bProbeHeard);
+}
+
+void MqttClient::sendProbe(uint32_t now)
+{
+    probeSentAt = now;
+    ++probeSequence;
+    publish(probeTopic.c_str(), std::to_string(probeSequence).c_str());
+}
+
+void MqttClient::tickProbe()
+{
+    if (probeTopic.empty() || !isConnected())
+    {
+        return;
+    }
+
+    const uint32_t now = millis();
+    if (now - probeHeardAt >= probeTimeoutMs)
+    {
+        log::dbgLog("MQTT is up but nothing comes back, reconnecting", log::Verbosity::Warning, log::Category::IO);
+        disconnect();
+    }
+    else if (now - probeSentAt >= probeIntervalMs)
+    {
+        sendProbe(now);
     }
 }
 

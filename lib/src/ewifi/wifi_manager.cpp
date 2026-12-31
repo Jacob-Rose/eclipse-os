@@ -4,6 +4,7 @@
 // See readme.md for full license details.
 
 #include "wifi_manager.h"
+#include "hostname.h"
 
 #if USE_ARDUINO
 
@@ -39,6 +40,15 @@ void WiFiManager::init(const char* inSsid, const char* inPassword)
     password = inPassword;
     
     dbgLog("WiFi manager initialized", Verbosity::Display, Category::IO);
+}
+
+void WiFiManager::setHostname(const char* displayName)
+{
+    const std::string hostname = hostnameFrom(displayName ? displayName : "");
+    if (!hostname.empty())
+    {
+        WiFi.setHostname(hostname.c_str());
+    }
 }
 
 void WiFiManager::begin()

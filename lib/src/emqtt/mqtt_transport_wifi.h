@@ -12,6 +12,7 @@
 #include "mqtt_transport.h"
 #include <PubSubClient.h>
 #include <Client.h>
+#include <string>
 
 namespace emqtt
 {
@@ -34,6 +35,7 @@ namespace emqtt
 
         void setCallback(MqttMessageCallback callback) override;
         void setKeepAlive(uint16_t keepAliveSeconds) override;
+        void setWill(const char* topic, const char* payload) override;
         int lastError() override { return mqttClient.state(); }
 
     private:
@@ -47,6 +49,8 @@ namespace emqtt
         const char* storedClientId;
         const char* storedUsername;
         const char* storedPassword;
+        std::string willTopic;
+        std::string willPayload;
 
         static MqttTransportWiFi* instance;
     };

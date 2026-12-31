@@ -175,8 +175,7 @@ static constexpr uint32_t kFlashLogIntervalMs = 12UL * 60UL * 60UL * 1000UL;
 static uint32_t mqttDownSince{0};
 static bool bRejoinedForMqtt{false};
 static uint32_t lastHeartbeat{0};
-static uint32_t mqttConnects{0};
-static bool bMqttWasUp{false};
+static const char* bootReason{"unknown"};
 
 static const char* resetReasonName()
 {
@@ -199,14 +198,11 @@ static void superviseNetwork()
 {
   const uint32_t now = millis();
   const bool wifiUp = wifiManager && wifiManager->isConnected();
-  const bool mqttUp = wifiUp && mqttClient && mqttClient->isConnected();
+  // Verified, not just connected: a session that carries nothing is down.
+  const bool mqttUp = wifiUp && mqttClient && mqttClient->isVerified();
 
   if (mqttUp)
   {
-    if (!bMqttWasUp)
-    {
-      ++mqttConnects;
-    }
     mqttDownSince = 0;
     bRejoinedForMqtt = false;
   }
@@ -214,7 +210,6 @@ static void superviseNetwork()
   {
     mqttDownSince = now ? now : 1;
   }
-  bMqttWasUp = mqttUp;
 
   if (!mqttUp)
   {
@@ -244,7 +239,7 @@ static void superviseNetwork()
              static_cast<unsigned long>(now / 60000),
              wifiUp ? "up" : "DOWN", static_cast<long>(wifiUp ? wifiManager->getRSSI() : 0),
              static_cast<unsigned long>(wifiManager ? wifiManager->getJoinCount() : 0),
-             mqttUp ? "up" : "DOWN", static_cast<unsigned long>(mqttConnects),
+             mqttUp ? "up" : "DOWN", static_cast<unsigned long>(mqttClient ? mqttClient->getSessionCount() : 0),
              rp2040.getFreeHeap());
     logNote(msg);
   }
@@ -293,6 +288,11 @@ void setup() {
   // First, before anything can log: the ring of log lines that survives a
   // watchdog reboot. Type "log" on the serial port to read it.
   log::beginPersistentLog();
+
+#if USE_MQTT && !USE_SERIAL_MQTT
+  // Read before wdt_begin(), which makes every reset look like the watchdog's.
+  bootReason = resetReasonName();
+#endif
 
   delay(1000);
 
@@ -345,6 +345,7 @@ void setup() {
   // Initialize and connect WiFi
   wifiManager = make_unique<WiFiManager>();
   wifiManager->init(WIFI_SSID, WIFI_PASSWORD);
+  wifiManager->setHostname(HA_DEVICE_NAME);
   wifiManager->setAutoReconnect(WIFI_AUTO_RECONNECT);
   wifiManager->setReconnectInterval(WIFI_RECONNECT_INTERVAL);
 
@@ -385,6 +386,18 @@ void setup() {
 #if USE_MQTT
     // Set HA config - tickNetwork() publishes discovery once MQTT is up
     relic->setHomeAssistantConfig(createHomeAssistantConfig());
+#if !USE_SERIAL_MQTT
+    relic->setDiagnosticsSource([] {
+      DeviceDiagnostics now;
+      now.ip = WiFi.localIP().toString().c_str();
+      now.rssi = wifiManager->getRSSI();
+      now.uptimeSeconds = millis() / 1000;
+      now.resetReason = bootReason;
+      now.mqttSessions = mqttClient->getSessionCount();
+      now.freeHeap = rp2040.getFreeHeap();
+      return now;
+    });
+#endif
 #endif
 
 #if USE_RENDER_CORE

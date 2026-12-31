@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <functional>
+#include <string>
 
 #include <ecore/backoff.h>
 #include <ecore/tickable.h>
@@ -26,6 +27,9 @@ namespace emqtt
         explicit MqttClient(std::unique_ptr<IMqttTransport> transport);
 
         void init(const MqttConfig& config);
+        /// Set before connect(): an availabilityTopic is also the will the broker
+        /// turns to "offline" when the connection dies. The strings must outlive
+        /// the client.
         void setTopics(const TopicConfig& topics);
         void setCallback(MqttCallback callback);
 
@@ -35,6 +39,20 @@ namespace emqtt
         bool subscribe(const char* topic, uint8_t qos = 0);
 
         bool isConnected();
+
+        /// Connections made since boot. A new number is a new session, which the
+        /// broker starts with no subscriptions: compare it to know when to
+        /// subscribe again. Watching isConnected() is not enough, because tick()
+        /// can lose a connection and make the next one in a single call.
+        uint32_t getSessionCount() const { return sessionCount; }
+
+        /// Proves the connection by sending ourselves a message through the
+        /// broker every interval, and reconnects when none has come back for
+        /// the timeout. The topic must be this device's alone.
+        void setProbe(const std::string& topic, uint32_t intervalMs = 60000, uint32_t timeoutMs = 150000);
+
+        /// Connected, and with a probe set, one has come back this session.
+        bool isVerified();
         ConnectionStatus getStatus() const;
 
         virtual void tick(float deltaTime) override;
@@ -46,6 +64,8 @@ namespace emqtt
     private:
         void attemptReconnect();
         void subscribeToTopics();
+        void sendProbe(uint32_t now);
+        void tickProbe();
 
         std::unique_ptr<IMqttTransport> transport;
         MqttConfig config;
@@ -56,5 +76,14 @@ namespace emqtt
         ConnectionStatus status;
         bool bAutoReconnect;
         Backoff retry;
+        uint32_t sessionCount{0};
+
+        std::string probeTopic;
+        uint32_t probeIntervalMs{0};
+        uint32_t probeTimeoutMs{0};
+        uint32_t probeSequence{0};
+        uint32_t probeSentAt{0};
+        uint32_t probeHeardAt{0};
+        bool bProbeHeard{false};
     };
 }

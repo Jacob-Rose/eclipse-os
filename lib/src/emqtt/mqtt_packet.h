@@ -45,8 +45,11 @@ namespace emqtt
     };
 
     /// CONNECT with a clean session. `username` and `password` may be null.
+    /// With a `willTopic`, the broker retains `willPayload` there when the
+    /// connection ends without a DISCONNECT.
     std::vector<uint8_t> encodeConnect(const char* clientId, const char* username,
-                                       const char* password, uint16_t keepAliveSeconds);
+                                       const char* password, uint16_t keepAliveSeconds,
+                                       const char* willTopic = nullptr, const char* willPayload = "");
     /// PUBLISH at QoS 0.
     std::vector<uint8_t> encodePublish(const char* topic, const char* payload, bool retained);
     std::vector<uint8_t> encodeSubscribe(uint16_t packetId, const char* topic, uint8_t qos);

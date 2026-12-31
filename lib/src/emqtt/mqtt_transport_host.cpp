@@ -182,7 +182,9 @@ bool MqttTransportHost::connect()
     const std::vector<uint8_t> hello = encodeConnect(clientId.c_str(),
                                                      bHasUsername ? username.c_str() : nullptr,
                                                      bHasPassword ? password.c_str() : nullptr,
-                                                     keepAlive);
+                                                     keepAlive,
+                                                     willTopic.empty() ? nullptr : willTopic.c_str(),
+                                                     willPayload.c_str());
     if (!sendBytes(hello) || !awaitConnAck())
     {
         closeSocket();

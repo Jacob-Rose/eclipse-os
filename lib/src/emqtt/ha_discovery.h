@@ -37,6 +37,19 @@ namespace emqtt
             const char* unit
         );
 
+        /// Advertises the index'th sensor over DeviceDiagnostics and the log tail,
+        /// under HA's Diagnostic heading. One a call, so a slow link never holds
+        /// the caller for all of them:
+        ///
+        ///     if (next < HomeAssistantDiscovery::kDiagnosticSensors) publishDiagnosticSensor(next++);
+        static constexpr size_t kDiagnosticSensors = 7;
+        bool publishDiagnosticSensor(size_t index);
+
+        /// Where DeviceDiagnostics::toJson() goes.
+        static std::string diagnosticsTopic(const char* deviceId);
+        /// Where logTailJson() goes.
+        static std::string logTopic(const char* deviceId);
+
         bool publishSwitchDiscovery(
             const char* uniqueId,
             const char* name
@@ -53,6 +66,11 @@ namespace emqtt
         );
 
         bool removeDiscovery(const char* component, const char* uniqueId);
+
+        /// Where a device says it is "online": one topic for all its entities,
+        /// because an MQTT connection has one will. Give it to
+        /// MqttClient::setTopics() before connecting.
+        static std::string availabilityTopic(const char* deviceId);
 
         std::string buildDeviceInfo() const;
         std::string buildOriginInfo() const;

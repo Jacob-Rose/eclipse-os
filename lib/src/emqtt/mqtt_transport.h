@@ -32,6 +32,10 @@ namespace emqtt
         virtual void setCallback(MqttMessageCallback callback) = 0;
         virtual void setKeepAlive(uint16_t keepAliveSeconds) = 0;
 
+        /// The retained message the broker publishes for us when the connection
+        /// dies. Set before connect(). Ignored by a transport with no will.
+        virtual void setWill(const char* topic, const char* payload) { (void)topic; (void)payload; }
+
         /// Why the connection last ended or failed, in the transport's own
         /// codes (PubSubClient's state() over WiFi); 0 where it has none.
         virtual int lastError() { return 0; }

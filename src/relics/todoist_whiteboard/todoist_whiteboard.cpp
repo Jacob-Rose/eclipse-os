@@ -50,6 +50,11 @@ namespace
     constexpr uint32_t kDefaultColorRgb = 0xFA14D7;
     constexpr uint32_t kDefaultAccentRgb = 0x190063;
 
+    // HA keeps a row for every change, so not much faster than this.
+    constexpr uint32_t kDiagnosticsIntervalMs = 5UL * 60UL * 1000UL;
+    // Inside the transport's 2048 byte buffer, topic and all.
+    constexpr size_t kLogTailBytes = 1800;
+
     /// By WhiteboardPattern. What HA shows, and what it sends back.
     constexpr const char* kPatternNames[] = {"noise", "monocolor", "rainbow-christmas", "rainbow-gradient", "fire",
                                            "matrix-rainbow", "matrix-color", "digital-void", "cyber-toxin",
@@ -459,6 +464,13 @@ void WhiteboardCore::setHomeAssistantConfig(const HomeAssistantConfig& config)
     haConfig = config;
     bHasHAConfig = true;
 
+    // Before the first connect: the will travels in the CONNECT.
+    availabilityTopic = HomeAssistantDiscovery::availabilityTopic(haConfig.deviceId);
+    TopicConfig topics;
+    topics.availabilityTopic = availabilityTopic.c_str();
+    mqttClient.setTopics(topics);
+    mqttClient.setProbe(std::string("eclipse/") + haConfig.deviceId + "/ping");
+
     setupMQTT();
 
     // Initialize HA discovery with config
@@ -501,15 +513,15 @@ void WhiteboardCore::publishDiscovery()
     publishedModeRevision = modeRevision.load(std::memory_order_acquire);
     publishedAccentRevision = accentRevision.load(std::memory_order_acquire);
 
-    // The subscriptions, the availability and the state: everything the
-    // broker forgot while we were away.
+    // The subscriptions and the state: everything the broker forgot while we
+    // were away. MqttClient says "online" itself on every connect.
     subscribeTopics();
-    mqttClient.publish(haTopic(kLightId, "available").c_str(), "online", true);
-    mqttClient.publish(haTopic(kModeId, "available").c_str(), "online", true);
-    mqttClient.publish(haTopic(kAccentId, "available").c_str(), "online", true);
     publishState();
     publishModeState();
     publishAccentState();
+
+    nextDiagnosticSensor = 0;
+    publishedLog.clear();
 
     bDiscoveryPublished = true;
     dbgLog("HA discovery published successfully", Verbosity::Display, Category::Relic);
@@ -866,22 +878,54 @@ void WhiteboardCore::tickWhileLinked(float deltaTime)
     tickColorFade(deltaTime);
 }
 
+void WhiteboardCore::tickDiagnostics()
+{
+    if (!diagnosticsSource || !bDiscoveryPublished)
+    {
+        return;
+    }
+
+    // One a turn: the watchdog is fed between turns, and a bad link can hold
+    // each publish for a second or more.
+    if (nextDiagnosticSensor < HomeAssistantDiscovery::kDiagnosticSensors)
+    {
+        haDiscovery->publishDiagnosticSensor(nextDiagnosticSensor++);
+        diagnosticsSentAt = millis() - kDiagnosticsIntervalMs;
+        return;
+    }
+
+    const uint32_t now = millis();
+    if (now - diagnosticsSentAt < kDiagnosticsIntervalMs)
+    {
+        return;
+    }
+    diagnosticsSentAt = now;
+    mqttClient.publish(HomeAssistantDiscovery::diagnosticsTopic(haConfig.deviceId).c_str(),
+                       diagnosticsSource().toJson().c_str(), true);
+
+    std::string tail = logTailJson(persistentLog(), kLogTailBytes);
+    if (tail != publishedLog)
+    {
+        mqttClient.publish(HomeAssistantDiscovery::logTopic(haConfig.deviceId).c_str(), tail.c_str(), true);
+        publishedLog = std::move(tail);
+    }
+}
+
 void WhiteboardCore::tickNetwork()
 {
     // A reconnect is a new session: the broker has forgotten our
     // subscriptions and HA may have restarted and forgotten the device. Say
     // it all again. Before this, one WiFi blip on the wall and HA could see
-    // the lights but never reach them again.
-    const bool connected = mqttClient.isConnected();
-    if (connected && !bWasConnected)
-    {
-        bDiscoveryPublished = false;
-    }
-    bWasConnected = connected;
-
-    if (!connected)
+    // the lights but never reach them again. Told by the session's number:
+    // the client can lose one and make the next between two calls here.
+    if (!mqttClient.isConnected())
     {
         return;
+    }
+    if (mqttClient.getSessionCount() != announcedSession)
+    {
+        announcedSession = mqttClient.getSessionCount();
+        bDiscoveryPublished = false;
     }
 
     if (bHasHAConfig && !bDiscoveryPublished)
@@ -909,6 +953,8 @@ void WhiteboardCore::tickNetwork()
         publishedModeRevision = mode;
         publishModeState();
     }
+
+    tickDiagnostics();
 }
 
 bool WhiteboardCore::handleCommand(string msg)

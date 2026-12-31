@@ -53,6 +53,11 @@ namespace emqtt
 
         void setCallback(MqttMessageCallback callback) override { userCallback = std::move(callback); }
         void setKeepAlive(uint16_t keepAliveSeconds) override { keepAlive = keepAliveSeconds; }
+        void setWill(const char* topic, const char* payload) override
+        {
+            willTopic = topic ? topic : "";
+            willPayload = payload ? payload : "";
+        }
 
         /// The longest connect() spends on the TCP connect, and again on the
         /// broker's answer, and the longest a stalled send waits. 1500 by default.
@@ -70,6 +75,8 @@ namespace emqtt
         std::string clientId;
         std::string username;
         std::string password;
+        std::string willTopic;
+        std::string willPayload;
         bool bHasUsername{false};
         bool bHasPassword{false};
 

@@ -6,6 +6,7 @@
 #include "ha_discovery.h"
 #include <sstream>
 #include <algorithm>
+#include <iterator>
 
 using namespace emqtt;
 
@@ -62,7 +63,7 @@ bool HomeAssistantDiscovery::publishLightDiscovery(
         config << "],";
     }
     
-    config << "\"availability_topic\":\"eclipse/" << escapeJson(uniqueId) << "/available\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
     config << "\"device\":" << buildDeviceInfo() << ",";
     config << "\"origin\":" << buildOriginInfo();
     config << "}";
@@ -108,13 +109,82 @@ bool HomeAssistantDiscovery::publishSensorDiscovery(
     config << "\"state_topic\":\"eclipse/" << escapeJson(uniqueId) << "/state\",";
     config << "\"device_class\":\"" << escapeJson(deviceClass) << "\",";
     config << "\"unit_of_measurement\":\"" << escapeJson(unit) << "\",";
-    config << "\"availability_topic\":\"eclipse/" << escapeJson(uniqueId) << "/available\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
     config << "\"device\":" << buildDeviceInfo() << ",";
     config << "\"origin\":" << buildOriginInfo();
     config << "}";
 
     std::string payload = config.str();
     return mqttClient.publish(topic.c_str(), payload.c_str(), true);
+}
+
+namespace
+{
+    struct DiagnosticSensor
+    {
+        const char* id;
+        const char* name;
+        const char* field;      ///< in the JSON on its topic
+        const char* extra;      ///< the rest of its config, each entry ending in a comma
+    };
+
+    constexpr DiagnosticSensor kSensors[] = {
+        {"ip", "IP Address", "ip", "\"icon\":\"mdi:ip-network\","},
+        {"rssi", "WiFi Signal", "rssi",
+         "\"device_class\":\"signal_strength\",\"unit_of_measurement\":\"dBm\",\"state_class\":\"measurement\","},
+        {"uptime", "Uptime", "uptime", "\"device_class\":\"duration\",\"unit_of_measurement\":\"s\","},
+        {"reset_reason", "Last Reset Reason", "reset_reason", "\"icon\":\"mdi:restart-alert\","},
+        {"mqtt_sessions", "MQTT Connections", "mqtt_sessions",
+         "\"icon\":\"mdi:connection\",\"state_class\":\"total_increasing\","},
+        {"free_heap", "Free Memory", "free_heap",
+         "\"device_class\":\"data_size\",\"unit_of_measurement\":\"B\",\"state_class\":\"measurement\","},
+        // its attributes carry the lines before this one
+        {"log", "Last Log Line", "last", "\"icon\":\"mdi:text-box-outline\","},
+    };
+    static_assert(std::size(kSensors) == HomeAssistantDiscovery::kDiagnosticSensors);
+}
+
+std::string HomeAssistantDiscovery::diagnosticsTopic(const char* deviceId)
+{
+    return std::string("eclipse/") + deviceId + "/diagnostics";
+}
+
+std::string HomeAssistantDiscovery::logTopic(const char* deviceId)
+{
+    return std::string("eclipse/") + deviceId + "/log";
+}
+
+bool HomeAssistantDiscovery::publishDiagnosticSensor(size_t index)
+{
+    if (!bInitialized || index >= kDiagnosticSensors)
+    {
+        log::dbgLog("No such diagnostic sensor", log::Verbosity::Error, log::Category::IO);
+        return false;
+    }
+
+    const DiagnosticSensor& sensor = kSensors[index];
+    const bool bLog = std::string(sensor.id) == "log";
+    const std::string uniqueId = std::string(haConfig.deviceId) + "_" + sensor.id;
+    const std::string topic = escapeJson(bLog ? logTopic(haConfig.deviceId) : diagnosticsTopic(haConfig.deviceId));
+
+    std::ostringstream config;
+    config << "{";
+    config << "\"name\":\"" << sensor.name << "\",";
+    config << "\"unique_id\":\"" << escapeJson(uniqueId) << "\",";
+    config << "\"state_topic\":\"" << topic << "\",";
+    config << "\"value_template\":\"{{ value_json." << sensor.field << " }}\",";
+    if (bLog)
+    {
+        config << "\"json_attributes_topic\":\"" << topic << "\",";
+    }
+    config << sensor.extra;
+    config << "\"entity_category\":\"diagnostic\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
+    config << "\"device\":" << buildDeviceInfo() << ",";
+    config << "\"origin\":" << buildOriginInfo();
+    config << "}";
+
+    return mqttClient.publish(getDiscoveryTopic("sensor", uniqueId.c_str()).c_str(), config.str().c_str(), true);
 }
 
 bool HomeAssistantDiscovery::publishColorDiscovery(const char* uniqueId, const char* name)
@@ -133,7 +203,7 @@ bool HomeAssistantDiscovery::publishColorDiscovery(const char* uniqueId, const c
     config << "\"state_topic\":\"eclipse/" << escapeJson(uniqueId) << "/state\",";
     config << "\"rgb_command_topic\":\"eclipse/" << escapeJson(uniqueId) << "/rgb/set\",";
     config << "\"rgb_state_topic\":\"eclipse/" << escapeJson(uniqueId) << "/rgb\",";
-    config << "\"availability_topic\":\"eclipse/" << escapeJson(uniqueId) << "/available\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
     config << "\"device\":" << buildDeviceInfo() << ",";
     config << "\"origin\":" << buildOriginInfo();
     config << "}";
@@ -159,7 +229,7 @@ bool HomeAssistantDiscovery::publishSwitchDiscovery(
     config << "\"unique_id\":\"" << escapeJson(uniqueId) << "\",";
     config << "\"command_topic\":\"eclipse/" << escapeJson(uniqueId) << "/set\",";
     config << "\"state_topic\":\"eclipse/" << escapeJson(uniqueId) << "/state\",";
-    config << "\"availability_topic\":\"eclipse/" << escapeJson(uniqueId) << "/available\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
     config << "\"device\":" << buildDeviceInfo() << ",";
     config << "\"origin\":" << buildOriginInfo();
     config << "}";
@@ -201,7 +271,7 @@ bool HomeAssistantDiscovery::publishSelectDiscovery(
             config << ",";
     }
     config << "],";
-    config << "\"availability_topic\":\"eclipse/" << escapeJson(uniqueId) << "/available\",";
+    config << "\"availability_topic\":\"" << escapeJson(availabilityTopic(haConfig.deviceId)) << "\",";
     config << "\"device\":" << buildDeviceInfo() << ",";
     config << "\"origin\":" << buildOriginInfo();
     config << "}";
@@ -230,6 +300,11 @@ bool HomeAssistantDiscovery::removeDiscovery(const char* component, const char* 
 {
     std::string topic = getDiscoveryTopic(component, uniqueId);
     return mqttClient.publish(topic.c_str(), "", true);
+}
+
+std::string HomeAssistantDiscovery::availabilityTopic(const char* deviceId)
+{
+    return std::string("eclipse/") + deviceId + "/available";
 }
 
 std::string HomeAssistantDiscovery::buildDeviceInfo() const

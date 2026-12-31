@@ -44,6 +44,10 @@ namespace ewifi
         
         void init(const char* ssid, const char* password);
 
+        /// What the router calls this board. Any display name will do, see
+        /// hostnameFrom(). Call before begin().
+        void setHostname(const char* displayName);
+
         /// Starts joining the network and returns at once.
         void begin();
         void disconnect();

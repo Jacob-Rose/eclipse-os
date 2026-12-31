@@ -61,14 +61,12 @@ bool MqttTransportWiFi::connect()
 
     bool connected = false;
 
-    if (storedUsername && storedPassword)
-    {
-        connected = mqttClient.connect(storedClientId, storedUsername, storedPassword);
-    }
-    else
-    {
-        connected = mqttClient.connect(storedClientId);
-    }
+    const bool bCredentials = storedUsername && storedPassword;
+    connected = mqttClient.connect(storedClientId,
+                                   bCredentials ? storedUsername : nullptr,
+                                   bCredentials ? storedPassword : nullptr,
+                                   willTopic.empty() ? nullptr : willTopic.c_str(),
+                                   0, true, willPayload.c_str());
 
     if (connected)
     {
@@ -148,6 +146,12 @@ void MqttTransportWiFi::setCallback(MqttMessageCallback callback)
 void MqttTransportWiFi::setKeepAlive(uint16_t keepAliveSeconds)
 {
     mqttClient.setKeepAlive(keepAliveSeconds);
+}
+
+void MqttTransportWiFi::setWill(const char* topic, const char* payload)
+{
+    willTopic = topic ? topic : "";
+    willPayload = payload ? payload : "";
 }
 
 void MqttTransportWiFi::internalCallback(char* topic, uint8_t* payload, unsigned int length)

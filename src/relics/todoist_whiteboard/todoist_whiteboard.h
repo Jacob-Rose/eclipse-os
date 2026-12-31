@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <functional>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include "../wiring.h"
 #include <emqtt/mqtt_client.h>
 #include <emqtt/mqtt_handler.h>
+#include <emqtt/diagnostics.h>
 #include <emqtt/ha_discovery.h>
 
 using namespace ecore;
@@ -89,6 +91,10 @@ namespace todoist_whiteboard
 
         void setHomeAssistantConfig(const HomeAssistantConfig& config);
 
+        /// Where the diagnostics HA shows come from, asked on every connect and
+        /// every few minutes. Without one there are no diagnostic sensors.
+        void setDiagnosticsSource(std::function<DeviceDiagnostics()> source) { diagnosticsSource = std::move(source); }
+
         virtual void tick(float deltaTime) override;
         virtual void tickWhileLinked(float deltaTime) override;
         virtual bool handleCommand(string msg) override;
@@ -117,6 +123,7 @@ namespace todoist_whiteboard
         void applyShownColors();
         void markAccentChanged();
         void publishAccentState();
+        void tickDiagnostics();
         void startBrightnessFade();
         void tickBrightness(float deltaTime);
         void queueCommand(WhiteboardCommand::Kind kind, int value);
@@ -137,6 +144,11 @@ namespace todoist_whiteboard
         MqttHandler mqttHandler;
         std::unique_ptr<HomeAssistantDiscovery> haDiscovery;
         HomeAssistantConfig haConfig;
+        std::string availabilityTopic;
+        std::function<DeviceDiagnostics()> diagnosticsSource;
+        size_t nextDiagnosticSensor{0};
+        uint32_t diagnosticsSentAt{0};
+        std::string publishedLog;
 
         ecore::SpscQueue<WhiteboardCommand, 16> commands;
 
@@ -164,6 +176,6 @@ namespace todoist_whiteboard
         uint32_t publishedAccentRevision{0};
         bool bDiscoveryPublished;
         bool bHasHAConfig;
-        bool bWasConnected{false};
+        uint32_t announcedSession{0};   ///< the MqttClient session HA was last told about
     };
 }

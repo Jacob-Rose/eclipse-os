@@ -5,6 +5,7 @@
 
 #include "eclipse_test.h"
 
+#include <emqtt/diagnostics.h>
 #include <emqtt/ha_discovery.h>
 #include <emqtt/mqtt_client.h>
 #include <emqtt/mqtt_handler.h>
@@ -44,6 +45,7 @@ namespace
             int connectAttempts{0};
             std::vector<std::string> published;
             std::vector<std::string> subscribed;
+            std::string will;
             MqttMessageCallback callback;
         };
 
@@ -71,6 +73,10 @@ namespace
         void loop() override {}
         void setCallback(MqttMessageCallback callback) override { shared.callback = callback; }
         void setKeepAlive(uint16_t) override {}
+        void setWill(const char* topic, const char* payload) override
+        {
+            shared.will = std::string(topic) + "=" + payload;
+        }
 
         Shared& shared;
     };
@@ -107,6 +113,20 @@ TEST(mqtt_encodes_a_connect_without_credentials)
         0, 2, 'i', 'd',
     };
     CHECK(encodeConnect("id", nullptr, nullptr, 15) == expected);
+}
+
+TEST(mqtt_encodes_a_connect_with_a_retained_will)
+{
+    const Bytes expected = {
+        0x10, 28,
+        0, 4, 'M', 'Q', 'T', 'T', 4, 0xE6, 0, 15,
+        0, 2, 'i', 'd',
+        0, 1, 'w',
+        0, 3, 'o', 'f', 'f',
+        0, 1, 'u',
+        0, 1, 'p',
+    };
+    CHECK(encodeConnect("id", "u", "p", 15, "w", "off") == expected);
 }
 
 TEST(mqtt_encodes_publish_subscribe_and_the_small_packets)
@@ -219,6 +239,117 @@ TEST(mqtt_client_backs_off_while_the_broker_is_away_and_recovers)
     CHECK(client.isConnected());
 }
 
+TEST(mqtt_a_drop_and_reconnect_inside_one_tick_is_a_new_session)
+{
+    FakeTransport::Shared shared;
+    MqttClient client(std::make_unique<FakeTransport>(shared));
+    client.init(MqttConfig("broker", "id"));
+    client.tick(0.0f);
+    CHECK_EQ(client.getSessionCount(), 1u);
+
+    shared.connected = false;           // the broker hung up
+    client.tick(0.0f);
+    CHECK(client.isConnected());        // nobody outside ever saw it down
+    CHECK_EQ(client.getSessionCount(), 2u);
+
+    client.tick(0.0f);
+    CHECK_EQ(client.getSessionCount(), 2u);
+}
+
+namespace
+{
+    /// What the broker would send back for the last probe published.
+    void echoLast(FakeTransport::Shared& shared)
+    {
+        const std::string& sent = shared.published.back();
+        std::string payload = sent.substr(sent.find('=') + 1);
+        shared.callback("dev/ping", reinterpret_cast<uint8_t*>(payload.data()), static_cast<unsigned int>(payload.size()));
+    }
+}
+
+TEST(mqtt_probe_verifies_a_session_and_stays_out_of_the_users_callback)
+{
+    FakeTransport::Shared shared;
+    MqttClient client(std::make_unique<FakeTransport>(shared));
+    client.init(MqttConfig("broker", "id"));
+    client.setProbe("dev/ping", 30, 10000);
+    int heard = 0;
+    client.setCallback([&heard](const char*, uint8_t*, unsigned int) { ++heard; });
+
+    client.tick(0.0f);
+    CHECK(client.isConnected());
+    CHECK(!client.isVerified());
+    CHECK(shared.subscribed.back() == "dev/ping");
+
+    uint8_t stale[] = {'9', '9'};
+    shared.callback("dev/ping", stale, 2);
+    CHECK(!client.isVerified());
+
+    echoLast(shared);
+    CHECK(client.isVerified());
+    CHECK_EQ(heard, 0);
+
+    const size_t before = shared.published.size();
+    client.tick(0.0f);
+    CHECK_EQ(shared.published.size(), before);
+    sleepMs(40);
+    client.tick(0.0f);
+    CHECK_EQ(shared.published.size(), before + 1);
+}
+
+TEST(mqtt_probe_reconnects_a_session_that_carries_nothing)
+{
+    FakeTransport::Shared shared;
+    MqttClient client(std::make_unique<FakeTransport>(shared));
+    client.init(MqttConfig("broker", "id"));
+    client.setProbe("dev/ping", 20, 60);
+    client.tick(0.0f);
+    echoLast(shared);
+
+    sleepMs(80);
+    client.tick(0.0f);
+    CHECK(!client.isConnected());
+    client.tick(0.0f);
+    CHECK(client.isConnected());
+    CHECK(!client.isVerified());
+    CHECK_EQ(client.getSessionCount(), 2u);
+    echoLast(shared);
+    CHECK(client.isVerified());
+}
+
+TEST(mqtt_diagnostics_json)
+{
+    DeviceDiagnostics d;
+    d.ip = "10.0.0.2";
+    d.rssi = -61;
+    d.uptimeSeconds = 90;
+    d.resetReason = "power on";
+    d.mqttSessions = 3;
+    d.freeHeap = 1000;
+    CHECK(d.toJson() == "{\"ip\":\"10.0.0.2\",\"rssi\":-61,\"uptime\":90,\"reset_reason\":\"power on\","
+                        "\"mqtt_sessions\":3,\"free_heap\":1000}");
+}
+
+TEST(mqtt_log_tail_keeps_the_newest_whole_lines_as_json)
+{
+    CHECK(logTailJson("", 100) == "{\"last\":\"\",\"lines\":[]}");
+    CHECK(logTailJson("one\r\ntwo \"q\"\n\x01\n", 200) ==
+          "{\"last\":\"?\",\"lines\":[\"one\",\"two \\\"q\\\"\",\"?\"]}");
+
+    std::string log;
+    for (int i = 0; i < 500; ++i)
+    {
+        log += "line " + std::to_string(i) + "\n";
+    }
+    const std::string tail = logTailJson(log, 300);
+    CHECK(tail.size() <= 300);
+    CHECK(tail.size() > 250);
+    CHECK(tail.rfind("{\"last\":\"line 499\"", 0) == 0);
+    CHECK(tail.find("\"line 499\"]}") != std::string::npos);
+
+    CHECK(logTailJson(std::string(1000, 'x'), 1800).find(std::string(250, 'x') + "\",") != std::string::npos);
+}
+
 TEST(mqtt_handler_routes_a_message_to_its_topic)
 {
     MqttHandler handler;
@@ -252,6 +383,45 @@ TEST(mqtt_ha_color_discovery_is_a_light_with_rgb_and_no_brightness)
     CHECK(sent.find("\"rgb_command_topic\":\"eclipse/accent/rgb/set\"") != std::string::npos);
     CHECK(sent.find("\"command_topic\":\"eclipse/accent/set\"") != std::string::npos);
     CHECK(sent.find("brightness") == std::string::npos);
+}
+
+TEST(mqtt_every_ha_entity_shares_the_topic_the_will_turns_offline)
+{
+    FakeTransport::Shared shared;
+    MqttClient client(std::make_unique<FakeTransport>(shared));
+    client.init(MqttConfig("broker", "id"));
+
+    HomeAssistantConfig config;
+    config.deviceName = "Desk";
+    config.deviceId = "desk_01";
+
+    const std::string available = HomeAssistantDiscovery::availabilityTopic(config.deviceId);
+    TopicConfig topics;
+    topics.availabilityTopic = available.c_str();
+    client.setTopics(topics);
+    CHECK(shared.will == "eclipse/desk_01/available=offline");
+
+    CHECK(client.connect());
+    CHECK_EQ(shared.published.size(), 1u);
+    CHECK(shared.published[0] == "eclipse/desk_01/available=online");
+
+    HomeAssistantDiscovery discovery(client);
+    discovery.init(config);
+    CHECK(discovery.publishLightDiscovery("light", "Light", {"noise"}));
+    CHECK(discovery.publishColorDiscovery("accent", "Accent"));
+    CHECK(discovery.publishSelectDiscovery("mode", "Mode", {"noise"}));
+    for (size_t i = 0; i < HomeAssistantDiscovery::kDiagnosticSensors; ++i)
+    {
+        CHECK(discovery.publishDiagnosticSensor(i));
+        CHECK(shared.published.back().find("\"entity_category\":\"diagnostic\"") != std::string::npos);
+    }
+    CHECK(!discovery.publishDiagnosticSensor(HomeAssistantDiscovery::kDiagnosticSensors));
+    CHECK(shared.published.back().rfind("homeassistant/sensor/desk_01/desk_01_log/config=", 0) == 0);
+    CHECK(shared.published.back().find("\"json_attributes_topic\":\"eclipse/desk_01/log\"") != std::string::npos);
+    for (size_t i = 1; i < shared.published.size(); ++i)
+    {
+        CHECK(shared.published[i].find("\"availability_topic\":\"eclipse/desk_01/available\"") != std::string::npos);
+    }
 }
 
 TEST(mqtt_payload_parser_reads_home_assistants_rgb)

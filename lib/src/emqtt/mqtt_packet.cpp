@@ -55,7 +55,8 @@ namespace
 }
 
 std::vector<uint8_t> emqtt::encodeConnect(const char* clientId, const char* username,
-                                          const char* password, uint16_t keepAliveSeconds)
+                                          const char* password, uint16_t keepAliveSeconds,
+                                          const char* willTopic, const char* willPayload)
 {
     std::vector<uint8_t> body;
     appendString(body, "MQTT");
@@ -70,10 +71,19 @@ std::vector<uint8_t> emqtt::encodeConnect(const char* clientId, const char* user
     {
         flags |= 0x40;
     }
+    if (willTopic)
+    {
+        flags |= 0x04 | 0x20;  // a will, retained, at QoS 0
+    }
     body.push_back(flags);
     appendUint16(body, keepAliveSeconds);
 
     appendString(body, clientId);
+    if (willTopic)
+    {
+        appendString(body, willTopic);
+        appendString(body, willPayload);
+    }
     if (username)
     {
         appendString(body, username);
