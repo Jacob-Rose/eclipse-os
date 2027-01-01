@@ -11,10 +11,20 @@
 using namespace emqtt;
 using namespace ecore::log;
 
+namespace
+{
+    // lwIP sends a lost SYN again after 3s, so a shorter wait turns one dropped
+    // packet into a failed connect. With the CONNACK wait below it has to stay
+    // inside the sketch's 8s watchdog.
+    constexpr unsigned long kConnectTimeoutMs = 4000;
+    constexpr uint16_t kConnAckTimeoutSeconds = 2;
+}
+
 MqttTransportWiFi* MqttTransportWiFi::instance = nullptr;
 
 MqttTransportWiFi::MqttTransportWiFi(Client& client)
-    : mqttClient(client)
+    : socket(client)
+    , mqttClient(client)
     , storedServer(nullptr)
     , storedPort(1883)
     , storedClientId(nullptr)
@@ -28,7 +38,7 @@ MqttTransportWiFi::MqttTransportWiFi(Client& client)
     mqttClient.setBufferSize(2048);
 
     // Waiting on a CONNACK or a packet: the library's default is 15s.
-    mqttClient.setSocketTimeout(3);
+    mqttClient.setSocketTimeout(kConnAckTimeoutSeconds);
 
     dbgLog("MQTT buffer size set to 2048 bytes", Verbosity::Display, Category::IO);
 }
@@ -62,11 +72,14 @@ bool MqttTransportWiFi::connect()
     bool connected = false;
 
     const bool bCredentials = storedUsername && storedPassword;
+    const unsigned long writeTimeoutMs = socket.getTimeout();
+    socket.setTimeout(kConnectTimeoutMs);
     connected = mqttClient.connect(storedClientId,
                                    bCredentials ? storedUsername : nullptr,
                                    bCredentials ? storedPassword : nullptr,
                                    willTopic.empty() ? nullptr : willTopic.c_str(),
                                    0, true, willPayload.c_str());
+    socket.setTimeout(writeTimeoutMs);
 
     if (connected)
     {

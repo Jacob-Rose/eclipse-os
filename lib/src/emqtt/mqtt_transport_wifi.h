@@ -41,6 +41,7 @@ namespace emqtt
     private:
         static void internalCallback(char* topic, uint8_t* payload, unsigned int length);
 
+        Client& socket;
         PubSubClient mqttClient;
         MqttMessageCallback userCallback;
 

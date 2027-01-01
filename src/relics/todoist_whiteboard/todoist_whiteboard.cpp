@@ -477,8 +477,7 @@ void WhiteboardCore::setHomeAssistantConfig(const HomeAssistantConfig& config)
     haDiscovery = std::make_unique<HomeAssistantDiscovery>(mqttClient);
     haDiscovery->init(haConfig);
 
-    // Try to publish discovery
-    publishDiscovery();
+    // tickNetwork() publishes it, once there is a session to publish on
 
     dbgLog("WhiteboardCore::init complete", Verbosity::Display, Category::Relic);
 }
